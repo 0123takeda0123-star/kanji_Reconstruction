@@ -14,6 +14,7 @@
 <h2>1. CSV読み込み</h2>
 <div class="filebox"><strong>書字リストCSV</strong><label class="file" for="writeCsv">書字リストを読み込む</label><input id="writeCsv" type="file" accept=".csv"><span id="writeInfo" class="muted">character, grade 列（gradeは任意）</span></div>
 <div class="filebox"><strong>化学式CSV</strong><label class="file" for="formulaCsv">化学式一覧を読み込む</label><input id="formulaCsv" type="file" accept=".csv"><span id="formulaInfo" class="muted">character, formula 列</span></div>
+<div class="filebox"><strong>leaf自動対応表</strong><button id="reloadLeafMap">GitHubから再読込</button><span id="leafMapInfo" class="muted">GitHubのdata/leaf_stroke_map.csvを読み込みます。</span></div>
 <div class="row"><button id="sample">サンプルを読み込む</button><button id="jsonout" class="primary">作業データJSON出力</button><label class="file" for="jsonin">JSON復元</label><input id="jsonin" type="file" accept=".json"><span id="info" class="muted">2種類のCSVを読み込んでください。</span></div>
 <div class="filebox"><strong>① 素漢字JSON</strong><label class="file" for="baseJsonIn">読み込み</label><input id="baseJsonIn" type="file" accept=".json"><button id="baseJsonOut">書き出し</button><span class="muted">原本Path・筆順・書字座標</span></div>
 <div class="filebox"><strong>② leaf JSON</strong><label class="file" for="leafJsonIn">読み込み</label><input id="leafJsonIn" type="file" accept=".json"><button id="leafJsonOut">書き出し</button><span class="muted">素漢字Pathへの参照・筆画ID</span></div>
@@ -107,9 +108,9 @@ function preview(){const ch=$("previewTarget").value||current()?.character;const
 pad.addEventListener("pointerdown",e=>{if(!current())return;active=true;pad.setPointerCapture(e.pointerId);const b=pad.getBoundingClientRect();points=[{x:(e.clientX-b.left)/b.width*100,y:(e.clientY-b.top)/b.height*100}];ctx.beginPath();ctx.moveTo(points[0].x*5,points[0].y*5);ctx.lineWidth=8;ctx.lineCap="round";ctx.lineJoin="round";ctx.strokeStyle="#202733"});
 pad.addEventListener("pointermove",e=>{if(!active)return;const b=pad.getBoundingClientRect(),p={x:(e.clientX-b.left)/b.width*100,y:(e.clientY-b.top)/b.height*100};points.push(p);ctx.lineTo(p.x*5,p.y*5);ctx.stroke()});
 function finish(){if(!active)return;active=false;if(points.length){strokes.push({points});current().strokes=strokes;render()}}pad.addEventListener("pointerup",finish);pad.addEventListener("pointercancel",finish);
-$("writeCsv").onchange=async e=>{try{writeList=parseWriteCSV(await e.target.files[0].text());idx=0;selectedLeafId=null;$("writeInfo").textContent=e.target.files[0].name;renderPreviewTargets();render();preview();persist()}catch(err){alert("書字リストCSV："+err.message)}};
+$("writeCsv").onchange=async e=>{try{writeList=parseWriteCSV(await e.target.files[0].text());if(leafStrokeMapLoaded)applyAutoLeafStrokeMap();idx=0;selectedLeafId=null;$("writeInfo").textContent=e.target.files[0].name;renderPreviewTargets();render();preview();persist()}catch(err){alert("書字リストCSV："+err.message)}};
 $("formulaCsv").onchange=async e=>{try{formulas=parseFormulaCSV(await e.target.files[0].text());if(typeof applyLeafDefinitions==="function")applyLeafDefinitions();$("formulaInfo").textContent=e.target.files[0].name;renderPreviewTargets();render();preview();persist()}catch(err){alert("化学式CSV："+err.message)}};
-$("sample").onclick=()=>{writeList=parseWriteCSV(sampleWrite);formulas=parseFormulaCSV(sampleFormula);idx=0;selectedLeafId=null;$("writeInfo").textContent="内蔵サンプル（66字）";$("formulaInfo").textContent="内蔵サンプル（66字分）";renderPreviewTargets();render();preview();persist()};
+$("sample").onclick=()=>{writeList=parseWriteCSV(sampleWrite);formulas=parseFormulaCSV(sampleFormula);if(leafStrokeMapLoaded)applyAutoLeafStrokeMap();idx=0;selectedLeafId=null;$("writeInfo").textContent="内蔵サンプル（66字）";$("formulaInfo").textContent="内蔵サンプル（66字分）";renderPreviewTargets();render();preview();persist()};
 $("undo").onclick=()=>{strokes.pop();current().strokes=strokes;render()};
 $("clear").onclick=()=>{if(confirm("この漢字の筆画とleaf割当を消去しますか？")){strokes=[];assignments={};current().strokes=[];current().assignments={};chosen.clear();selectedLeafId=null;render();persist()}};
 $("save").onclick=()=>{if(!current())return;current().strokes=strokes;current().assignments=assignments;persist();render()};
@@ -123,10 +124,14 @@ $("previewTarget").onchange=preview;
 $("listSearch").oninput=renderList;
 $("svgout").onclick=()=>{if(!svgText)return;const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([svgText],{type:"image/svg+xml"}));a.download=($("previewTarget").value||current()?.character||"kanji")+".svg";a.click();URL.revokeObjectURL(a.href)};
 $("jsonout").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify({writeList,formulas,layouts},null,2)],{type:"application/json"}));a.download="kanji-reconstruction.json";a.click();URL.revokeObjectURL(a.href)};
-$("jsonin").onchange=async e=>{try{const obj=JSON.parse(await e.target.files[0].text());if(Array.isArray(obj)){writeList=obj.map(r=>({...r,assignments:r.assignments||r.mapping||{}}));formulas=obj.map(r=>({character:r.character,formula:r.formula||r.character}));}else{writeList=obj.writeList||[];formulas=obj.formulas||[];layouts=obj.layouts||{}}idx=0;renderPreviewTargets();render();preview();persist()}catch(err){alert("JSON読込エラー："+err.message)}};
+$("jsonin").onchange=async e=>{try{const obj=JSON.parse(await e.target.files[0].text());if(Array.isArray(obj)){writeList=obj.map(r=>({...r,assignments:r.assignments||r.mapping||{}}));formulas=obj.map(r=>({character:r.character,formula:r.formula||r.character}));}else{writeList=obj.writeList||[];formulas=obj.formulas||[];layouts=obj.layouts||{}}if(leafStrokeMapLoaded)applyAutoLeafStrokeMap();idx=0;renderPreviewTargets();render();preview();persist()}catch(err){alert("JSON読込エラー："+err.message)}};
 try{const saved=JSON.parse(localStorage.getItem("kr-project")||"null");if(saved){writeList=saved.writeList||[];formulas=saved.formulas||[];layouts=saved.layouts||{};renderPreviewTargets();render();preview()}}catch(e){}
+loadLeafStrokeMap();
 /* ===== 3種類のJSON入出力 ===== */
 let importedLeafDefinitions=[];
+let leafStrokeMap=[];
+let leafStrokeMapLoaded=false;
+const LEAF_STROKE_MAP_URL="https://raw.githubusercontent.com/0123takeda0123-star/kanji_Reconstruction/main/data/leaf_stroke_map.csv";
 function unicodeOf(ch){return [...ch].map(c=>"U+"+c.codePointAt(0).toString(16).toUpperCase().padStart(4,"0")).join(" ")}
 function stableLeafId(ch){return "leaf_"+[...ch].map(c=>c.codePointAt(0).toString(16).toUpperCase()).join("_")}
 function downloadJSON(filename,obj){const a=document.createElement("a");const url=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:"application/json"}));a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
@@ -134,7 +139,78 @@ function baseJSON(){return {schemaVersion:"1.0",dataType:"base-kanji",coordinate
 function leafJSON(){const defs=new Map();writeList.forEach(r=>{const ast=parseFormula(formulas.find(f=>f.character===r.character)?.formula||r.character);leafOccurrences(ast).forEach(o=>{const ids=(r.assignments||{})[o.id]||[];if(!ids.length||defs.has(o.value))return;defs.set(o.value,{leafId:stableLeafId(o.value),character:o.value,source:{baseCharacter:r.character,fragments:ids.slice().sort((a,b)=>a-b).map(i=>({strokeId:"s"+String(i+1).padStart(3,"0")}))},status:"verified"})})});return {schemaVersion:"1.0",dataType:"leaf-references",items:[...defs.values()]}}
 function structureFromAST(ast,counter={leaf:0,operator:0}){if(ast.leaf!==undefined)return {nodeId:"leaf-"+(counter.leaf++),leafId:stableLeafId(ast.leaf),character:ast.leaf};return {nodeId:"operator-"+(counter.operator++),operator:ast.op,children:(ast.parts||[]).map(p=>structureFromAST(p,counter))}}
 function compositeJSON(){const baseChars=new Set(writeList.map(r=>r.character));return {schemaVersion:"1.0",dataType:"composite-kanji",items:formulas.filter(f=>!baseChars.has(f.character)).map(f=>({character:f.character,unicode:unicodeOf(f.character),formula:f.formula,structure:structureFromAST(parseFormula(f.formula)),layoutOverrides:Object.entries(layouts[f.character]||{}).map(([nodeId,p])=>({nodeId,offset:{x:Number(p.dx)||0,y:Number(p.dy)||0}}))}))}}
-function applyLeafDefinitions(){writeList.forEach(r=>{r.assignments={};const occ=leafOccurrences(parseFormula(formulas.find(f=>f.character===r.character)?.formula||r.character));importedLeafDefinitions.forEach(def=>{if(def.source?.baseCharacter!==r.character)return;const indexes=(def.source.fragments||[]).map(f=>{const m=(f.strokeId||"").match(/^s(\d+)$/);return m?Number(m[1])-1:-1}).filter(i=>i>=0&&(r.strokes||[])[i]);occ.filter(o=>o.value===def.character).forEach(o=>{if(indexes.length)r.assignments[o.id]=indexes})})})}
+function parseStrokeOrders(value){
+  return String(value||"").trim().split(/[.;|\\s]+/).filter(Boolean).map(Number);
+}
+function applyAutoLeafStrokeMap(){
+  let mapped=0,problems=[];
+  writeList.forEach(r=>{
+    r.assignments={};
+    const occurrences=leafOccurrences(parseFormula(formulas.find(f=>f.character===r.character)?.formula||r.character));
+    const leafValues=[...new Set(occurrences.map(o=>o.value))];
+    leafValues.forEach(leaf=>{
+      const targets=occurrences.filter(o=>o.value===leaf);
+      const rows=leafStrokeMap.filter(row=>row.source_character===r.character&&row.leaf===leaf);
+      if(!rows.length)return;
+      if(rows.length!==targets.length){
+        problems.push(r.character+"："+leaf+"（formula上の出現"+targets.length+"回／対応表"+rows.length+"件）");
+        return;
+      }
+      rows.forEach((row,index)=>{
+        const orders=parseStrokeOrders(row.stroke_orders);
+        const valid=orders.length>0&&orders.every(n=>Number.isInteger(n)&&n>=1&&n<=(r.strokes||[]).length)&&new Set(orders).size===orders.length;
+        if(!valid){
+          problems.push(r.character+"："+leaf+"（画番号またはPath不足）");
+          return;
+        }
+        r.assignments[targets[index].id]=orders.map(n=>n-1);
+        mapped++;
+      });
+    });
+  });
+  if(current())assignments=current().assignments||{};
+  $("leafMapInfo").textContent="GitHub対応表："+leafStrokeMap.length+"件／自動割当："+mapped+"件"+(problems.length?"／要確認："+problems.length+"件":"");
+  if(problems.length)$("leafMapInfo").title=problems.join("\\n");
+  return {mapped,problems};
+}
+function applyLeafDefinitions(){
+  if(leafStrokeMapLoaded){applyAutoLeafStrokeMap();return}
+  writeList.forEach(r=>{
+    r.assignments={};
+    const occ=leafOccurrences(parseFormula(formulas.find(f=>f.character===r.character)?.formula||r.character));
+    importedLeafDefinitions.forEach(def=>{
+      if(def.source?.baseCharacter!==r.character)return;
+      const indexes=(def.source.fragments||[]).map(f=>{
+        const m=(f.strokeId||"").match(/^s(\\d+)$/);
+        return m?Number(m[1])-1:-1;
+      }).filter(i=>i>=0&&(r.strokes||[])[i]);
+      occ.filter(o=>o.value===def.character).forEach(o=>{if(indexes.length)r.assignments[o.id]=indexes});
+    });
+  });
+}
+async function loadLeafStrokeMap(){
+  $("leafMapInfo").textContent="GitHubから対応表を読み込み中…";
+  try{
+    const response=await fetch(LEAF_STROKE_MAP_URL,{cache:"no-store"});
+    if(!response.ok)throw Error("HTTP "+response.status);
+    const text=await response.text();
+    const rows=parseCSV(text);
+    leafStrokeMap=rows.map(row=>({
+      leaf:(row.leaf||"").trim(),
+      source_character:(row.source_character||"").trim(),
+      stroke_orders:(row.stroke_orders||"").trim()
+    })).filter(row=>row.leaf&&row.source_character&&row.stroke_orders);
+    leafStrokeMapLoaded=true;
+    applyAutoLeafStrokeMap();
+    render();
+    preview();
+    persist();
+  }catch(error){
+    leafStrokeMapLoaded=false;
+    $("leafMapInfo").textContent="対応表を読み込めませんでした："+error.message;
+  }
+}
+$("reloadLeafMap").onclick=loadLeafStrokeMap;
 async function readJSONFile(file){return JSON.parse(await file.text())}
 $("baseJsonOut").onclick=()=>downloadJSON("base-kanji.json",baseJSON());
 $("leafJsonOut").onclick=()=>downloadJSON("leaf-references.json",leafJSON());
