@@ -113,7 +113,7 @@ $("formulaCsv").onchange=async e=>{try{formulas=parseFormulaCSV(await e.target.f
 $("sample").onclick=()=>{writeList=parseWriteCSV(sampleWrite);formulas=parseFormulaCSV(sampleFormula);if(leafStrokeMapLoaded)applyAutoLeafStrokeMap();idx=0;selectedLeafId=null;$("writeInfo").textContent="内蔵サンプル（66字）";$("formulaInfo").textContent="内蔵サンプル（66字分）";renderPreviewTargets();render();preview();persist()};
 $("undo").onclick=()=>{strokes.pop();current().strokes=strokes;render()};
 $("clear").onclick=()=>{if(confirm("この漢字の筆画とleaf割当を消去しますか？")){strokes=[];assignments={};current().strokes=[];current().assignments={};chosen.clear();selectedLeafId=null;render();persist()}};
-$("save").onclick=()=>{if(!current())return;current().strokes=strokes;current().assignments=assignments;persist();render()};
+$("save").onclick=()=>{if(!current())return;current().strokes=strokes;if(leafStrokeMapLoaded)applyAutoLeafStrokeMap();current().assignments=assignments;persist();render()};
 $("assign").onclick=()=>{if(!selectedLeafId||!chosen.size)return alert("leafと筆画を選択してください");const selected=getOccurrences().find(o=>o.id===selectedLeafId);if(!selected)return;const sameIds=idsForLeafValue(selected.value);const used=Object.entries(assignments).filter(([id])=>!sameIds.includes(id)).flatMap(([,v])=>v||[]);if([...chosen].some(i=>used.includes(i)))return alert("別のleafに割り当てられた筆画があります");const data=[...chosen].sort((a,b)=>a-b);sameIds.forEach(id=>assignments[id]=data);chosen.clear();current().assignments=assignments;render();persist()};
 $("unassign").onclick=()=>{if(!selectedLeafId)return;const selected=getOccurrences().find(o=>o.id===selectedLeafId);if(!selected)return;idsForLeafValue(selected.value).forEach(id=>delete assignments[id]);current().assignments=assignments;render();persist()};
 $("completeComposite").onclick=()=>{if(!compositeSvg.trim())return alert("合成するPathがありません。");const group=$("preview").querySelector('[data-composite-content="true"]');if(!group)return alert("合成プレビューを先に更新してください。");const box=group.getBBox();if(!box||(!box.width&&!box.height))return alert("描画範囲を取得できませんでした。");const strokePad=2;const scale=100/(Math.max(box.width,box.height)+strokePad*2);const tx=50-(box.x+box.width/2)*scale;const ty=50-(box.y+box.height/2)*scale;const transform="translate("+tx+" "+ty+") scale("+scale+")";group.setAttribute("transform",transform);svgText='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g fill="none" stroke="#202733" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><g transform="'+transform+'">'+compositeSvg+"</g></g></svg>";editorMode=false;$("preview").classList.remove("editor");$("layoutMode").textContent="配置調整";$("previewInfo").textContent="合成完了：漢字全体の外接正方形をキャンバスに合わせました。線幅は維持しています。";$("layoutInfo").textContent="完成状態です。配置を変更する場合は「配置調整」に戻り、再度合成完了を実行してください。"};$("refresh").onclick=()=>{preview();persist()};
@@ -140,18 +140,19 @@ function leafJSON(){const defs=new Map();writeList.forEach(r=>{const ast=parseFo
 function structureFromAST(ast,counter={leaf:0,operator:0}){if(ast.leaf!==undefined)return {nodeId:"leaf-"+(counter.leaf++),leafId:stableLeafId(ast.leaf),character:ast.leaf};return {nodeId:"operator-"+(counter.operator++),operator:ast.op,children:(ast.parts||[]).map(p=>structureFromAST(p,counter))}}
 function compositeJSON(){const baseChars=new Set(writeList.map(r=>r.character));return {schemaVersion:"1.0",dataType:"composite-kanji",items:formulas.filter(f=>!baseChars.has(f.character)).map(f=>({character:f.character,unicode:unicodeOf(f.character),formula:f.formula,structure:structureFromAST(parseFormula(f.formula)),layoutOverrides:Object.entries(layouts[f.character]||{}).map(([nodeId,p])=>({nodeId,offset:{x:Number(p.dx)||0,y:Number(p.dy)||0}}))}))}}
 function parseStrokeOrders(value){
-  return String(value||"").trim().split(/[.;|\\s]+/).filter(Boolean).map(Number);
+  return String(value||"").trim().split(/[.;|\s]+/).filter(Boolean).map(Number);
 }
 function applyAutoLeafStrokeMap(){
   let mapped=0,problems=[];
   writeList.forEach(r=>{
-    r.assignments={};
+    r.assignments=r.assignments||{};
     const occurrences=leafOccurrences(parseFormula(formulas.find(f=>f.character===r.character)?.formula||r.character));
     const leafValues=[...new Set(occurrences.map(o=>o.value))];
     leafValues.forEach(leaf=>{
       const targets=occurrences.filter(o=>o.value===leaf);
       const rows=leafStrokeMap.filter(row=>row.source_character===r.character&&row.leaf===leaf);
       if(!rows.length)return;
+      targets.forEach(target=>delete r.assignments[target.id]);
       if(rows.length!==targets.length){
         problems.push(r.character+"："+leaf+"（formula上の出現"+targets.length+"回／対応表"+rows.length+"件）");
         return;
@@ -181,7 +182,7 @@ function applyLeafDefinitions(){
     importedLeafDefinitions.forEach(def=>{
       if(def.source?.baseCharacter!==r.character)return;
       const indexes=(def.source.fragments||[]).map(f=>{
-        const m=(f.strokeId||"").match(/^s(\\d+)$/);
+        const m=(f.strokeId||"").match(/^s(\d+)$/);
         return m?Number(m[1])-1:-1;
       }).filter(i=>i>=0&&(r.strokes||[])[i]);
       occ.filter(o=>o.value===def.character).forEach(o=>{if(indexes.length)r.assignments[o.id]=indexes});
